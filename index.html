@@ -10653,5 +10653,183 @@ html.santv-landscape-playback #player-screen .pl-stage.hidden {
 }
 </style>
 
+
+<!-- SanTV category-wise home dashboard upgrade (additive; preserves existing player and data sources) -->
+<style id="sv-category-dashboard-css">
+#svCatClear{flex:0 0 auto;align-self:flex-start;margin:8px 12px;padding:8px 14px;border:1px solid #b02b3d;border-radius:99px;background:#fff7f8;color:#a81c2f;font-weight:700;cursor:pointer}
+#svHomeCats{display:block!important;padding:8px 0 90px;overflow:visible!important}
+#svHomeCats .sv-cat-tile{min-width:0;display:flex;align-items:center;gap:11px;text-align:left;padding:14px 12px;border:1px solid #e5e9f0;border-radius:15px;background:#fff;color:#172033;box-shadow:0 3px 12px rgba(20,35,60,.06);cursor:pointer;min-height:76px}
+#svHomeCats .sv-cat-tile.active{border:2px solid #b02b3d;background:#fff7f8}
+#svHomeCats .sv-cat-icon{width:38px;height:38px;flex:0 0 38px;border-radius:12px;background:#fff0f2;color:#a81c2f;display:grid;place-items:center;font-size:19px}
+#svHomeCats .sv-cat-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
+#svHomeCats .sv-cat-name{font-size:13px;font-weight:800;overflow-wrap:anywhere}
+#svHomeCats .sv-cat-count{font-size:11px;color:#687386}
+#svHomePage .hm-shell{padding-bottom:100px}
+#svHomePage .hm-section.sv-cat-channel-section{display:none}
+#svHomePage .sv-home-cat-sub{font-size:12px;color:#687386;margin-top:4px}
+#svCategoryManager{position:fixed;inset:0;z-index:9300;background:#f5f7fb;color:#172033;display:none;flex-direction:column;overflow:auto;padding:16px;font:14px system-ui}
+#svCategoryManager .svcm-card{background:#fff;border:1px solid #e1e6ee;border-radius:13px;padding:12px;margin:8px 0}
+#svCategoryManager button{border:0;border-radius:9px;padding:9px 12px;background:#b02b3d;color:#fff;font-weight:700}
+#svCategoryManager button.secondary{background:#e9edf4;color:#172033}
+#svCategoryManager input[type=text]{min-width:0;padding:10px;border:1px solid #ccd3df;border-radius:8px;background:#fff;color:#172033}
+#svCategoryManager .svcm-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#svCategoryManager .svcm-row input[type=text]{flex:1}
+#svCategoryManager .svcm-item{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid #e7eaf0;border-radius:10px;margin:6px 0;background:#fff}
+#svCategoryManager .svcm-item strong{flex:1;min-width:0;overflow-wrap:anywhere}
+@media(max-width:520px){#svHomeCats .hm-sec-title{font-size:18px}#svHomeCats .hm-card{flex-basis:132px;height:92px}}
+@media(min-width:900px){#svHomeCats .hm-card{flex-basis:170px}}
+</style>
+<div id="svCategoryManager" aria-label="Category settings">
+  <div class="svcm-row"><button type="button" class="secondary" id="svcmBack">← Back</button><h2 style="margin:4px 0">Category Manager</h2></div>
+  <p style="color:#687386;margin:6px 0 12px">Category visibility and order for the Home dashboard. Channel category and language assignments remain in Dashboard Manager → Channels.</p>
+  <div class="svcm-row"><input id="svcmNew" type="text" placeholder="Create category name"><button type="button" id="svcmAdd">+ Add</button></div>
+  <div id="svcmList"></div>
+  <button type="button" id="svcmSave" style="margin-top:12px">Save category settings</button>
+  <p id="svcmStatus" aria-live="polite"></p>
+</div>
+<script id="sv-category-dashboard-upgrade">
+(function(){
+ 'use strict';
+ if(window.__svCategoryDashboardUpgrade)return;window.__svCategoryDashboardUpgrade=true;
+ var KEY='santv_home_category_settings_v1',SELECT='santv_selected_home_category_v1';
+ var order=[],hidden=[],selected='All',origOpen=window.svOpenHome,origClose=window.svCloseHome;
+ function read(){try{var x=JSON.parse(localStorage.getItem(KEY)||'{}');order=Array.isArray(x.order)?x.order:[];hidden=Array.isArray(x.hidden)?x.hidden:[]}catch(e){order=[];hidden=[]}
+ try{selected=localStorage.getItem(SELECT)||'All'}catch(e){selected='All'}}
+ function save(){try{localStorage.setItem(KEY,JSON.stringify({order:order,hidden:hidden}));localStorage.setItem(SELECT,selected)}catch(e){}}
+ function all(){return Array.isArray(window.channels)?window.channels:((typeof channels!=='undefined'&&Array.isArray(channels))?channels:[])}
+ function clean(s){return String(s||'').trim().toLowerCase()}
+ // Languages picked by the user (empty = All). Saved on this device.
+ var LANGKEY='santv_selected_languages_v1';
+ function pickedLangs(){try{var x=JSON.parse(localStorage.getItem(LANGKEY)||'[]');return Array.isArray(x)?x.map(clean):[]}catch(e){return []}}
+ function langMatch(c,picked){
+  if(!picked.length)return true;
+  var meta='';try{meta=window.inferFilterMeta(c.name,c.group,c.language).language||''}catch(e){}
+  var parts=clean(c.filterLanguage||meta||c.language).split(/[;,|]/).map(function(x){return x.trim()});
+  return picked.some(function(l){return parts.indexOf(l)>=0});
+ }
+ function saveLangs(){
+  var a=[].map.call(document.querySelectorAll('#languageFilterChips .filter-chip.active'),function(x){return String(x.dataset.value||x.textContent).trim()}).filter(function(v){return clean(v)!=='all'});
+  try{localStorage.setItem(LANGKEY,JSON.stringify(a))}catch(e){}
+  try{window.renderChannels(window.applyFilters(channels))}catch(e){}
+  renderHomeCategories();
+ }
+ function restoreLangs(){
+  var box=document.getElementById('languageFilterChips'),picked=pickedLangs();if(!box||!picked.length)return;
+  var chips=[].slice.call(box.querySelectorAll('.filter-chip'));
+  var val=function(x){return clean(x.dataset.value||x.textContent)};
+  if(!chips.some(function(x){return picked.indexOf(val(x))>=0}))return;
+  chips.forEach(function(x){x.classList.toggle('active',picked.indexOf(val(x))>=0)});
+  if(typeof window.updateFilterLabel==='function')window.updateFilterLabel();
+ }
+ document.addEventListener('click',function(e){
+  if(e.target.closest('#languageFilterChips .filter-chip, #clearFilterBtn'))setTimeout(saveLangs,0);
+ },true);
+ var oldClearAll=window.svClearAllFilters;
+ if(typeof oldClearAll==='function')window.svClearAllFilters=function(){oldClearAll.apply(this,arguments);saveLangs()};
+ var oldChips=window.renderAutoFilterChips;
+ if(typeof oldChips==='function')window.renderAutoFilterChips=function(){var r=oldChips.apply(this,arguments);restoreLangs();return r};
+ function catOf(c){
+  var v=c.svCat||c.filterCategory||c.group||'';
+  if(!v&&typeof window.inferFilterMeta==='function'){try{v=window.inferFilterMeta(c.name,c.group,c.language).category||''}catch(e){}}
+  return String(v||'Others').split(/[;,|]/)[0].trim()||'Others';
+ }
+ function visibleChannels(){var p=pickedLangs();return all().filter(function(c){return c.dmHide!==true&&langMatch(c,p)});}
+ function cats(includeHidden){
+  var map={};visibleChannels().forEach(function(c){var n=catOf(c),k=clean(n);if(!map[k])map[k]={name:n,count:0};map[k].count++});
+  var dashHidden=[];try{var dc=JSON.parse(localStorage.getItem('santv_dash_v1')||'{}');dashHidden=Array.isArray(dc.hideCats)?dc.hideCats:[]}catch(e){}var a=Object.keys(map).map(function(k){return map[k]}).filter(function(x){return includeHidden||x.count>0&&!hidden.some(function(h){return clean(h)===clean(x.name)})&&!dashHidden.some(function(h){return clean(h)===clean(x.name)})});
+  a.sort(function(x,y){var ix=order.findIndex(function(v){return clean(v)===clean(x.name)}),iy=order.findIndex(function(v){return clean(v)===clean(y.name)});if(ix<0)ix=99999;if(iy<0)iy=99999;return ix-iy||x.name.localeCompare(y.name)});
+  return a;
+ }
+ function safe(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+ function categoryIcon(n){var s=clean(n);if(/movie|film/.test(s))return '🎬';if(/news/.test(s))return '📰';if(/sport/.test(s))return '🏆';if(/music/.test(s))return '🎵';if(/kid/.test(s))return '🧸';if(/relig|devot|bhakti/.test(s))return '🙏';if(/entertain/.test(s))return '📺';return '📡'}
+ function renderHomeCategories(){
+  var box=document.getElementById('svHomeCats');if(!box)return;
+  var data=cats(),channelsList=visibleChannels(),html='';
+  data.forEach(function(x,idx){
+   var items=channelsList.filter(function(c){return clean(catOf(c))===clean(x.name)});
+   if(!items.length)return;
+   html+='<section class="hm-section sv-home-category-row"><div class="hm-sec-head"><h2 class="hm-sec-title">'+safe(x.name)+'</h2><button type="button" class="hm-see-all" data-sv-cat="'+safe(x.name)+'">See All ›</button></div><div class="hm-rail">';
+   items.slice(0,30).forEach(function(c,i){
+    var initials=String(c.name||'TV').trim().split(/\s+/).slice(0,2).map(function(w){return w.charAt(0)}).join('').toUpperCase();
+    html+='<button type="button" class="hm-card t'+(i%6)+' sv-home-channel" data-sv-play="'+safe(c.url||'')+'" aria-label="Play '+safe(c.name)+'">'+(c.logo?'<img src="'+safe(c.logo)+'" alt="" loading="lazy" onerror="this.style.display=\'none\'">':'<span class="hm-card-init">'+safe(initials||'TV')+'</span>')+'<div class="hm-card-grad"></div><div class="hm-card-name">'+safe(c.name||'Live TV')+'</div></button>';
+   });
+   html+='</div></section>';
+  });
+  box.innerHTML=html||'<div class="hm-empty">No channels for the selected language. Live TV → Language → All.</div>';
+  ['svHomeSecCat','svHomeSecRecent','svHomeSecDiscover','svHomeSecNear'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display='none'});
+  var title=box.parentNode.querySelector('.hm-brand');if(title)title.setAttribute('aria-label','SanTv category dashboard');
+ }
+ function openCategory(name){
+  selected=name||'All';save();
+  if(typeof window.svShowTab==='function')window.svShowTab('live');
+  else if(typeof window.liveView==='function')window.liveView();
+  renderHomeCategories();
+ }
+ function filtered(list){
+  var src=Array.isArray(list)?list:[];
+  var p=pickedLangs();src=src.filter(function(c){return langMatch(c,p)});
+  if(selected!=='All')src=src.filter(function(c){return clean(catOf(c))===clean(selected)});
+  return src;
+ }
+ function showFilterChip(isLive){
+  var list=document.getElementById('channelListContainer');if(!list||!list.parentNode)return;
+  var chip=document.getElementById('svCatClear');
+  if(!chip){chip=document.createElement('button');chip.type='button';chip.id='svCatClear';
+   chip.onclick=function(){selected='All';save();if(typeof window.svShowTab==='function')window.svShowTab('live');else if(typeof window.liveView==='function')window.liveView()};
+   list.parentNode.insertBefore(chip,list)}
+  chip.textContent=selected+'  ✕ Show all';
+  chip.style.display=isLive&&selected!=='All'?'block':'none';
+ }
+ // Reuse original channel renderer/player; only narrow its input on Live TV.
+ var previousRender=window.renderChannels;
+ if(typeof previousRender==='function'){
+  window.renderChannels=function(list,keep){var active=document.querySelector('.bottom-nav .nav-item.active');var isLive=active&&active.dataset.nav==='live';showFilterChip(isLive);var r=previousRender.call(this,isLive?filtered(list):list,keep);var hp=document.getElementById('svHomePage');if(hp&&hp.offsetParent!==null)renderHomeCategories();return r};
+ }
+ // Keep category selection through Home → Live TV, search, sorting and refresh.
+ var previousApply=window.applyFilters;
+ if(typeof previousApply==='function'){
+  window.applyFilters=function(list){var out=previousApply.apply(this,arguments);var active=document.querySelector('.bottom-nav .nav-item.active');return active&&active.dataset.nav==='live'?filtered(out):out};
+ }
+ if(typeof origOpen==='function')window.svOpenHome=function(){origOpen();renderHomeCategories()};
+ var home=document.getElementById('svHomePage');
+ if(home){
+  home.addEventListener('click',function(e){
+  var play=e.target.closest('[data-sv-play]');
+  if(play){e.preventDefault();var url=play.getAttribute('data-sv-play'),c=all().find(function(x){return String(x.url||'')===url});if(c){if(typeof window.svCloseHome==='function')window.svCloseHome();if(typeof window.svShowTab==='function')window.svShowTab('live');if(typeof window.playChannel==='function')window.playChannel(c.name||'Live TV',c.url,c.time||'Live Now')}return}
+  var b=e.target.closest('[data-sv-cat]');if(b){e.preventDefault();openCategory(b.getAttribute('data-sv-cat'))}
+ });
+ }
+ // A category picked on Home remains selected when Live TV is reopened.
+ var oldShow=window.svShowTab;
+ if(typeof oldShow==='function')window.svShowTab=function(id){if(id==='home'){var r=oldShow.apply(this,arguments);setTimeout(renderHomeCategories,0);return r}return oldShow.apply(this,arguments)};
+ function renderManager(){
+  var box=document.getElementById('svcmList');if(!box)return;
+  var data=cats(true);var names=data.map(function(x){return x.name});
+  order.concat(hidden).forEach(function(v){if(!names.some(function(n){return clean(n)===clean(v)}))names.push(v)});
+  order=order.filter(function(v){return names.some(function(n){return clean(n)===clean(v)})});
+  names.forEach(function(n){if(!order.some(function(v){return clean(v)===clean(n)}))order.push(n)});
+  box.innerHTML=order.map(function(n,i){var c=data.find(function(x){return clean(x.name)===clean(n)});return '<div class="svcm-item" data-i="'+i+'"><strong>'+safe(n)+'</strong><small>'+(c?c.count:0)+' ch</small><button type="button" class="secondary" data-up="'+i+'">↑</button><button type="button" class="secondary" data-down="'+i+'">↓</button><button type="button" class="secondary" data-hide="'+i+'">'+(hidden.some(function(h){return clean(h)===clean(n)})?'Show':'Hide')+'</button></div>'}).join('')||'<p>No categories detected yet. Load an M3U/Xtream playlist first.</p>';
+ }
+ function managerOpen(){read();renderManager();var p=document.getElementById('svCategoryManager');if(p)p.style.display='flex'}
+ var back=document.getElementById('svcmBack'),add=document.getElementById('svcmAdd'),saveBtn=document.getElementById('svcmSave'),panel=document.getElementById('svCategoryManager');
+ if(back)back.onclick=function(){panel.style.display='none'};
+ if(add)add.onclick=function(){var v=document.getElementById('svcmNew').value.trim();if(!v)return;if(!order.some(function(x){return clean(x)===clean(v)}))order.push(v);try{var dk='santv_dash_v1',dc=JSON.parse(localStorage.getItem(dk)||'{}');if(!Array.isArray(dc.cats))dc.cats=[];if(!dc.cats.some(function(x){return clean(x)===clean(v)}))dc.cats.push(v);localStorage.setItem(dk,JSON.stringify(dc));if(window.svDash&&window.svDash.refresh)window.svDash.refresh()}catch(ex){}document.getElementById('svcmNew').value='';save();renderManager()};
+ if(saveBtn)saveBtn.onclick=function(){save();renderManager();document.getElementById('svcmStatus').textContent='Saved on this device. Channel assignments are managed in Dashboard Manager → Channels.';renderHomeCategories()};
+ if(panel)panel.addEventListener('click',function(e){var up=e.target.closest('[data-up]'),dn=e.target.closest('[data-down]'),hi=e.target.closest('[data-hide]');if(up){var i=+up.dataset.up;if(i>0){var t=order[i-1];order[i-1]=order[i];order[i]=t;renderManager()}}else if(dn){var j=+dn.dataset.down;if(j<order.length-1){var t2=order[j+1];order[j+1]=order[j];order[j]=t2;renderManager()}}else if(hi){var n=order[+hi.dataset.hide],ix=hidden.findIndex(function(x){return clean(x)===clean(n)});if(ix>=0)hidden.splice(ix,1);else hidden.push(n);renderManager()}});
+ // Add manager entry without replacing existing Dashboard Manager tabs/categories/languages/nav.
+ var admin=document.getElementById('svAdminList');
+ if(admin&&!document.getElementById('svCategoryManagerEntry')){var entry=document.createElement('div');entry.className='settings-item';entry.id='svCategoryManagerEntry';entry.innerHTML='<div class="settings-item-left">🗂️ Home Category Order & Visibility</div><div class="settings-item-right">Manage ›</div>';entry.addEventListener('click',managerOpen);admin.appendChild(entry)}
+ // Update live list and home whenever original app reloads/refreshes its channels.
+ var oldDash=window.svDash;
+ if(oldDash&&typeof oldDash.refresh==='function'){var oldRefresh=oldDash.refresh;oldDash.refresh=function(){var r=oldRefresh.apply(this,arguments);renderHomeCategories();return r}}
+ read();
+ // Preserve the selected Home category across reloads.
+ 
+ document.addEventListener('DOMContentLoaded',function(){renderHomeCategories()});
+ setTimeout(renderHomeCategories,700);
+ window.svCategoryDashboard={refresh:renderHomeCategories,select:openCategory,getCategories:cats};
+})();
+</script>
+
 </body>
 </html>
